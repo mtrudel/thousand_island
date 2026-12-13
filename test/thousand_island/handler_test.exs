@@ -1180,6 +1180,61 @@ defmodule ThousandIsland.HandlerTest do
     end
   end
 
+  describe "socket errors" do
+    defmodule SocketError do
+      use ThousandIsland.Handler
+
+      require Logger
+
+      @impl ThousandIsland.Handler
+      def handle_connection(socket, reason) do
+        # Stand in for the transport reporting an error on the socket, since which error a real
+        # aborted connection surfaces as (if any) depends on the platform and on timing
+        send(self(), {:tcp_error, socket.socket, reason})
+        {:continue, reason}
+      end
+
+      @impl ThousandIsland.Handler
+      def handle_error(error, _socket, _state) do
+        Logger.error("handle_error: #{error}")
+      end
+    end
+
+    for reason <- [:econnaborted, :econnreset, :epipe, :etimedout] do
+      test "it should close the connection and call handle_error without crashing on #{reason}" do
+        {:ok, port} = start_handler(SocketError, handler_options: unquote(reason))
+
+        messages =
+          capture_log(fn ->
+            {:ok, client} = :gen_tcp.connect(:localhost, port, active: false)
+            assert :gen_tcp.recv(client, 0) == {:error, :closed}
+            Process.sleep(100)
+          end)
+
+        # Ensure that we did not see the message displayed by the runtime
+        refute messages =~ "terminating"
+        # Ensure that we saw the message displayed by the handle_error callback
+        assert messages =~ "handle_error: #{unquote(reason)}"
+      end
+    end
+
+    test "it should close the connection and call handle_error on any other socket error" do
+      {:ok, port} = start_handler(SocketError, handler_options: :enobufs)
+
+      messages =
+        capture_log(fn ->
+          {:ok, client} = :gen_tcp.connect(:localhost, port, active: false)
+          assert :gen_tcp.recv(client, 0) == {:error, :closed}
+          Process.sleep(100)
+        end)
+
+      # Ensure that we saw the message displayed by the runtime
+      assert messages =~ "terminating\n** (stop) :enobufs"
+      # Ensure that we saw the message displayed by the handle_error callback
+      assert messages =~ "handle_error: enobufs"
+    end
+  end
+
   describe "telemetry" do
     defmodule Telemetry.CloseOnData do
       use ThousandIsland.Handler
