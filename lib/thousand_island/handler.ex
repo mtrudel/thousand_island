@@ -424,6 +424,18 @@ defmodule ThousandIsland.Handler do
         {:stop, {:shutdown, :peer_closed}, {socket, state}}
       end
 
+      # The remote end aborted or reset the connection, or stopped answering. This is a normal
+      # part of serving clients (it is how Windows reports most closed browser connections), so
+      # stop without a crash report, but still call `c:handle_error/3` with the reason
+      def handle_info(
+            {msg, raw_socket, reason},
+            {%ThousandIsland.Socket{socket: raw_socket} = socket, state}
+          )
+          when msg in [:tcp_error, :ssl_error] and
+                 reason in [:econnaborted, :econnreset, :epipe, :etimedout] do
+        {:stop, {:shutdown, {:silent_termination, reason}}, {socket, state}}
+      end
+
       def handle_info(
             {msg, raw_socket, reason},
             {%ThousandIsland.Socket{socket: raw_socket} = socket, state}
@@ -477,8 +489,8 @@ defmodule ThousandIsland.Handler do
         ThousandIsland.Handler.do_socket_close(socket, reason)
       end
 
-      # Called if the socket encountered an error and we are configured to shutdown silently.
-      # Socket is closed
+      # Called if the socket encountered an error and we are configured to shutdown silently, or
+      # if the remote end aborted the connection. Socket is closed
       def terminate(
             {:shutdown, {:silent_termination, reason}},
             {%ThousandIsland.Socket{} = socket, state}
